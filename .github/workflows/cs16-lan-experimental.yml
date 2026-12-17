@@ -54,6 +54,9 @@ jobs:
           git -C engine checkout --detach c5699f502863b7c62e0da3bff3d33c20615b6f4a
           git -C engine submodule update --init --depth 1 3rdparty/library_suffix 3rdparty/libbacktrace/libbacktrace
           cd engine
+          # windres cannot locate its preprocessor in the MSYS2 runner; the
+          # dedicated server does not need the optional GUI icon resource.
+          sed -i "s/if bld.env.DEST_OS == 'win32':/if bld.env.DEST_OS == 'win32' and bld.env.CLIENT:/" game_launch/wscript
           python waf configure -d -8 -T release --disable-mbedtls --disable-werror
           python waf build -j2
           python waf install --destdir="$RUNNER_TEMP/xash-dedicated"
