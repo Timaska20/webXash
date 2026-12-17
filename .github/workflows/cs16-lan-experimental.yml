@@ -59,8 +59,9 @@ jobs:
           sed -i "s/if bld.env.DEST_OS == 'win32':/if bld.env.DEST_OS == 'win32' and bld.env.CLIENT:/" game_launch/wscript
           python waf configure -d -8 -T release --disable-mbedtls --disable-werror
           python waf build -j2
-          python waf install --destdir="$RUNNER_TEMP/xash-dedicated"
-          find "$RUNNER_TEMP/xash-dedicated" -type f -printf '%P\n'
+          stage="$(cygpath -u "$RUNNER_TEMP")/xash-dedicated"
+          python waf install --destdir="$stage"
+          find "$stage" -type f -printf '%P\n'
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-xash-server-windows-amd64
