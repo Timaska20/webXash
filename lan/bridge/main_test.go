@@ -16,6 +16,11 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
+func onlyLoopback(name string) bool {
+	iface, err := net.InterfaceByName(name)
+	return err == nil && iface.Flags&net.FlagLoopback != 0
+}
+
 func TestWebRTCGatewayTwoClients(t *testing.T) {
 	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
@@ -46,7 +51,7 @@ func TestWebRTCGatewayTwoClients(t *testing.T) {
 	se := webrtc.SettingEngine{}
 	se.SetICEUDPMux(mux)
 	se.SetIncludeLoopbackCandidate(true)
-	se.SetInterfaceFilter(func(s string) bool { return s == "lo" })
+	se.SetInterfaceFilter(onlyLoopback)
 	se.SetNAT1To1IPs([]string{"127.0.0.1"}, webrtc.ICECandidateTypeHost)
 	g := &gateway{api: webrtc.NewAPI(webrtc.WithSettingEngine(se)), target: udp.LocalAddr().(*net.UDPAddr), origin: "http://localhost", slots: make(chan struct{}, 8), upgrader: websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == "http://localhost" }}}
 	srv := httptest.NewServer(http.HandlerFunc(g.handle))
@@ -91,7 +96,7 @@ func runTestPeer(endpoint, payload string) error {
 	writer := &signalWriter{ws: ws}
 	se := webrtc.SettingEngine{}
 	se.SetIncludeLoopbackCandidate(true)
-	se.SetInterfaceFilter(func(s string) bool { return s == "lo" })
+	se.SetInterfaceFilter(onlyLoopback)
 	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(se)).NewPeerConnection(webrtc.Configuration{})
 	if err != nil {

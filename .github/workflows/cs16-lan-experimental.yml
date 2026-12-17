@@ -7,6 +7,18 @@ on:
 permissions:
   contents: read
 jobs:
+  bridge-windows-test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: lan/bridge/go.sum
+      - name: Test bridge with two local WebRTC clients
+        working-directory: lan/bridge
+        run: go test -v -timeout 60s ./...
   bridge:
     runs-on: ubuntu-latest
     timeout-minutes: 15
