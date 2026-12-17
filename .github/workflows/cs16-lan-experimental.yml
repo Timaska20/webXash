@@ -7,6 +7,39 @@ on:
 permissions:
   contents: read
 jobs:
+  cs16-static-module:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: FWGS/cs16-client
+          ref: 95d69f01dfb117605fe0d5e002f592247bf0875f
+          path: cs16-source
+          submodules: recursive
+      - name: Build server game DLL with static MSVC runtime
+        shell: pwsh
+        run: |
+          cmake -S cs16-source -B cs16-build -A x64 `
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DBUILD_CLIENT=OFF -DBUILD_MAINUI=OFF -DBUILD_SERVER=ON `
+            -DENABLE_YY_THUNKS=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build cs16-build --config Release --target regamedll --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $module = Get-ChildItem cs16-build -Recurse -Filter mp_amd64.dll | Select-Object -First 1
+          if (-not $module) { throw 'mp_amd64.dll was not produced' }
+          New-Item -ItemType Directory -Force -Path cs16-artifact | Out-Null
+          Copy-Item $module.FullName cs16-artifact/mp_amd64.dll
+          Copy-Item cs16-source/LICENSE cs16-artifact/LICENSE-CS16Client.txt
+          Copy-Item cs16-source/3rdparty/ReGameDLL_CS/LICENSE cs16-artifact/LICENSE-ReGameDLL.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-cs16-static-server-module
+          path: cs16-artifact/
+          if-no-files-found: error
+          retention-days: 7
   bridge-windows-test:
     runs-on: windows-latest
     timeout-minutes: 15
