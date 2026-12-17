@@ -117,3 +117,57 @@ jobs:
           path: ${{ runner.temp }}/xash-dedicated/
           if-no-files-found: error
           retention-days: 7
+  package-windows:
+    needs: [native-server, cs16-static-module, bridge, bridge-windows-test]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: experimental-xash-server-windows-amd64
+          path: server-artifact
+      - uses: actions/download-artifact@v4
+        with:
+          name: experimental-cs16-static-server-module
+          path: module-artifact
+      - uses: actions/download-artifact@v4
+        with:
+          name: experimental-webrtc-bridge-windows-amd64
+          path: bridge-artifact
+      - name: Assemble and test package
+        shell: pwsh
+        run: |
+          python -m unittest discover -s lan/windows -p 'test_*.py' -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path package/runtime/cstrike/dlls,package/licenses | Out-Null
+          Copy-Item lan/windows/lan-host.py,lan/windows/START.cmd,lan/windows/README-RU.md package/
+          Copy-Item lan/windows/runtime/cstrike/*.txt,lan/windows/runtime/cstrike/*.cfg package/runtime/cstrike/
+          Copy-Item server-artifact/* package/runtime/
+          Copy-Item module-artifact/mp_amd64.dll package/runtime/cstrike/dlls/
+          Copy-Item bridge-artifact/bridge-windows-amd64.exe package/bridge.exe
+          Copy-Item module-artifact/LICENSE*.txt,bridge-artifact/UPSTREAM-LICENSE.txt package/licenses/
+          # Load each DLL using the Windows loader, without any game assets.
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public class RuntimeDllCheck {
+            [DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] public static extern bool SetDllDirectory(string path);
+            [DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibrary(string path);
+            [DllImport("kernel32")] public static extern bool FreeLibrary(IntPtr handle);
+          }
+          '@
+          [RuntimeDllCheck]::SetDllDirectory((Resolve-Path package/runtime).Path) | Out-Null
+          foreach ($dll in @('package/runtime/xash_ded.dll','package/runtime/filesystem_stdio.dll','package/runtime/cstrike/dlls/mp_amd64.dll')) {
+            $handle = [RuntimeDllCheck]::LoadLibrary((Resolve-Path $dll).Path)
+            if ($handle -eq [IntPtr]::Zero) { throw "Windows loader failed for $dll : $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
+            [RuntimeDllCheck]::FreeLibrary($handle) | Out-Null
+            Write-Host "Loaded $dll"
+          }
+          Get-ChildItem package -Recurse -File | ForEach-Object { Write-Host $_.FullName }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webxash-lan-windows-experimental
+          path: package/
+          if-no-files-found: error
+          retention-days: 30
