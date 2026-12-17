@@ -8,3 +8,9 @@
 .webxash-rooms-list { margin: 0; padding-left: 1.25rem; }
 .webxash-rooms-list li { margin-block: .4rem; }
 .webxash-rooms-list li button { margin-left: .7rem; }
+
+/* Prototype page integration: leave space for the existing game picker. */
+#room-interface { display: none; position: fixed; z-index: 20; top: 1rem; right: 1rem; width: min(25rem, 38vw); max-height: calc(100vh - 2rem); overflow: auto; background: #202832; color: #f2f5fa; border: 1px solid #6c7a8c; border-radius: .4rem; }
+body:has(.xash-settings) #room-interface { display: block; }
+#app .xash-settings { width: calc(100vw - min(27rem, 41vw) - 1rem); }
+body.webxash-room-active #app .xash-settings [name="Multiplayer IP"] { display: none; }

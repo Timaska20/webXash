@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -172,7 +173,7 @@ func TestGroupedListIsolationAndPresence(t *testing.T) {
 }
 func TestInvalidGroupAndRoomNameRejected(t *testing.T) {
 	_, url := setup(t)
-	for _, m := range []message{{Type: "list", Group: "short"}, {Type: "create", Group: "short", Name: "a"}, {Type: "create", Group: strings.Repeat("a", 32), Name: "bad\nname"}, {Type: "create", Name: "unscoped"}} {
+	for _, m := range []message{{Type: "list", Group: "short"}, {Type: "create", Group: "short", Name: "a"}, {Type: "create", Group: strings.Repeat("a", 32), Name: "bad\nname"}, {Type: "create", Name: "bad\nname"}} {
 		c := dial(t, url, testOrigin)
 		send(t, c, m)
 		if got := recv(t, c); got.Type != "unavailable" {
@@ -226,5 +227,157 @@ func TestRoomCapacityCountsHost(t *testing.T) {
 	send(t, extra, message{Type: "join", Room: room})
 	if m := recv(t, extra); m.Type != "unavailable" {
 		t.Fatalf("over capacity: %+v", m)
+	}
+}
+
+func TestPublicRoomsListJoinAndPrivateIsolation(t *testing.T) {
+	_, url := setup(t)
+	public := dial(t, url, testOrigin)
+	send(t, public, message{Type: "create", Name: "Общая игра"})
+	pubRoom := recv(t, public).Room
+	private := dial(t, url, testOrigin)
+	group := strings.Repeat("e", 32)
+	send(t, private, message{Type: "create", Group: group, Name: "Частная"})
+	privateRoom := recv(t, private).Room
+	list := func(group string) message {
+		c := dial(t, url, testOrigin)
+		send(t, c, message{Type: "list", Group: group})
+		return recv(t, c)
+	}
+	if got := list(""); got.Type != "rooms" || len(got.Rooms) != 1 || got.Rooms[0].Room != pubRoom || got.Rooms[0].Name != "Общая игра" || got.Rooms[0].Players != 1 || got.Rooms[0].MaxPlayers != 4 {
+		t.Fatalf("bad public list: %+v", got)
+	}
+	if got := list(group); got.Type != "rooms" || len(got.Rooms) != 1 || got.Rooms[0].Room != privateRoom {
+		t.Fatalf("bad private list: %+v", got)
+	}
+	guest := dial(t, url, testOrigin)
+	send(t, guest, message{Type: "join", Room: pubRoom})
+	joined, notice := recv(t, guest), recv(t, public)
+	if joined.Type != "joined" || notice.Type != "peer-joined" || joined.Peer != notice.Peer {
+		t.Fatalf("bad public join: %+v %+v", joined, notice)
+	}
+	if got := list(""); len(got.Rooms) != 1 || got.Rooms[0].Players != 2 {
+		t.Fatalf("bad presence: %+v", got)
+	}
+}
+
+func TestLegacyUnnamedRoomIsPublic(t *testing.T) {
+	_, url := setup(t)
+	host := dial(t, url, testOrigin)
+	send(t, host, message{Type: "create"})
+	room := recv(t, host).Room
+	list := dial(t, url, testOrigin)
+	send(t, list, message{Type: "list"})
+	got := recv(t, list)
+	if got.Type != "rooms" || len(got.Rooms) != 1 || got.Rooms[0].Room != room || got.Rooms[0].Name != "Комната" {
+		t.Fatalf("legacy default: %+v", got)
+	}
+}
+
+func TestProxyHeaderTrustAndSpoofing(t *testing.T) {
+	r := newRegistry(testOrigin)
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/ws", nil)
+	req.RemoteAddr = "203.0.113.9:1234"
+	req.Header.Set("X-Real-IP", "192.0.2.7")
+	if ip, err := r.clientIP(req); err != nil || ip != "203.0.113.9" {
+		t.Fatalf("untrusted header: %s %v", ip, err)
+	}
+	r.trustLoopbackProxy = true
+	if ip, err := r.clientIP(req); err != nil || ip != "203.0.113.9" {
+		t.Fatalf("nonloopback spoof: %s %v", ip, err)
+	}
+	req.RemoteAddr = "127.0.0.1:1234"
+	if ip, err := r.clientIP(req); err != nil || ip != "192.0.2.7" {
+		t.Fatalf("trusted header: %s %v", ip, err)
+	}
+	req.Header.Set("X-Real-IP", "192.0.2.7, 192.0.2.8")
+	if _, err := r.clientIP(req); err == nil {
+		t.Fatal("accepted malformed forwarding header")
+	}
+	req.Header.Del("X-Real-IP")
+	if _, err := r.clientIP(req); err == nil {
+		t.Fatal("accepted missing forwarding header")
+	}
+}
+func TestIPQuotaLimitsRefillAndCleanup(t *testing.T) {
+	r := newRegistry(testOrigin)
+	now := time.Unix(100, 0)
+	ip := "192.0.2.1"
+	for i := 0; i < maxPerIP; i++ {
+		if !r.acquireIP(ip, now) {
+			t.Fatalf("blocked connection %d", i)
+		}
+	}
+	if r.acquireIP(ip, now) {
+		t.Fatal("accepted 17th connection")
+	}
+	for i := 0; i < int(createBurst); i++ {
+		if !r.allowCreate(ip, now) {
+			t.Fatalf("blocked creation %d", i)
+		}
+	}
+	if r.allowCreate(ip, now) {
+		t.Fatal("accepted excessive creation")
+	}
+	later := now.Add(createRefillInterval)
+	if !r.allowCreate(ip, later) || r.allowCreate(ip, later) {
+		t.Fatal("bad refill")
+	}
+	r.releaseIP(ip, later)
+	if !r.acquireIP(ip, later) {
+		t.Fatal("released connection not reusable")
+	}
+	// Active entries survive TTL, inactive entries are removed on later activity.
+	if !r.acquireIP("192.0.2.2", now) {
+		t.Fatal("second IP")
+	}
+	r.releaseIP("192.0.2.2", now)
+	if !r.acquireIP("192.0.2.3", now.Add(ipQuotaTTL+time.Minute)) {
+		t.Fatal("sweep request")
+	}
+	r.quotaMu.Lock()
+	_, activeExists := r.quotas[ip]
+	_, idleExists := r.quotas["192.0.2.2"]
+	r.quotaMu.Unlock()
+	if !activeExists || idleExists {
+		t.Fatal("bad TTL cleanup")
+	}
+}
+func TestIPQuotaMapIsBounded(t *testing.T) {
+	r := newRegistry(testOrigin)
+	now := time.Unix(100, 0)
+	for i := 0; i < maxTrackedIPs; i++ {
+		key := fmt.Sprint(i)
+		if !r.acquireIP(key, now) {
+			t.Fatal(i)
+		}
+		r.releaseIP(key, now)
+	}
+	if r.acquireIP("overflow", now) {
+		t.Fatal("unbounded map")
+	}
+	if !r.acquireIP("overflow", now.Add(ipQuotaTTL+time.Minute)) {
+		t.Fatal("expired entries were not reclaimed")
+	}
+}
+
+func TestWebSocketQuotaAllowsFourPlayersBehindNAT(t *testing.T) {
+	_, url := setup(t)
+	host := dial(t, url, testOrigin)
+	send(t, host, message{Type: "create", Name: "Public"})
+	room := recv(t, host).Room
+	for i := 0; i < 3; i++ {
+		guest := dial(t, url, testOrigin)
+		send(t, guest, message{Type: "join", Room: room})
+		if m := recv(t, guest); m.Type != "joined" {
+			t.Fatal(m)
+		}
+		recv(t, host)
+	}
+	// Same TCP source IP can still open enough sockets for list requests.
+	list := dial(t, url, testOrigin)
+	send(t, list, message{Type: "list"})
+	if m := recv(t, list); m.Type != "rooms" || len(m.Rooms) != 1 || m.Rooms[0].Players != 4 {
+		t.Fatalf("NAT list: %+v", m)
 	}
 }

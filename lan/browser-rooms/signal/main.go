@@ -8,9 +8,11 @@ import (
 	"errors"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unicode"
@@ -25,6 +27,11 @@ const maxMessage = 64 << 10
 const maxGuests = 3
 const roomLifetime = 4 * time.Hour
 const initTimeout = 10 * time.Second
+const maxPerIP = 16
+const maxTrackedIPs = 4096
+const ipQuotaTTL = 10 * time.Minute
+const createBurst = 6.0
+const createRefillInterval = 15 * time.Second
 
 type message struct {
 	Type    string          `json:"type"`
@@ -71,16 +78,104 @@ type room struct {
 	name   string
 }
 type registry struct {
-	mu          sync.Mutex
-	rooms       map[string]*room
-	upgrader    websocket.Upgrader
-	maxRooms    int
-	origin      string
-	connections chan struct{}
+	mu                 sync.Mutex
+	rooms              map[string]*room
+	upgrader           websocket.Upgrader
+	maxRooms           int
+	origin             string
+	connections        chan struct{}
+	trustLoopbackProxy bool
+	quotaMu            sync.Mutex
+	quotas             map[string]*ipQuota
+	lastQuotaSweep     time.Time
+}
+type ipQuota struct {
+	active   int
+	tokens   float64
+	updated  time.Time
+	lastSeen time.Time
 }
 
 func newRegistry(origin string) *registry {
-	return &registry{rooms: make(map[string]*room), maxRooms: 100, origin: origin, connections: make(chan struct{}, 256), upgrader: websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == origin }}}
+	return &registry{rooms: make(map[string]*room), maxRooms: 100, origin: origin, connections: make(chan struct{}, 256), quotas: make(map[string]*ipQuota), upgrader: websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == origin }}}
+}
+
+// A forwarding header is authoritative only when the operator explicitly
+// enables it and the TCP peer is loopback. The reverse proxy MUST replace it.
+func (r *registry) clientIP(req *http.Request) (string, error) {
+	host, _, err := net.SplitHostPort(req.RemoteAddr)
+	if err != nil {
+		return "", errors.New("invalid remote address")
+	}
+	peer := net.ParseIP(host)
+	if peer == nil {
+		return "", errors.New("invalid remote IP")
+	}
+	if r.trustLoopbackProxy && peer.IsLoopback() {
+		forwarded := net.ParseIP(strings.TrimSpace(req.Header.Get("X-Real-IP")))
+		if forwarded == nil {
+			return "", errors.New("missing or invalid proxy IP")
+		}
+		return forwarded.String(), nil
+	}
+	return peer.String(), nil
+}
+func (r *registry) acquireIP(ip string, now time.Time) bool {
+	r.quotaMu.Lock()
+	defer r.quotaMu.Unlock()
+	if r.lastQuotaSweep.IsZero() || now.Sub(r.lastQuotaSweep) >= time.Minute {
+		for key, q := range r.quotas {
+			if q.active == 0 && now.Sub(q.lastSeen) >= ipQuotaTTL {
+				delete(r.quotas, key)
+			}
+		}
+		r.lastQuotaSweep = now
+	}
+	q := r.quotas[ip]
+	if q == nil {
+		if len(r.quotas) >= maxTrackedIPs {
+			return false
+		}
+		q = &ipQuota{tokens: createBurst, updated: now, lastSeen: now}
+		r.quotas[ip] = q
+	}
+	if q.active >= maxPerIP {
+		return false
+	}
+	q.active++
+	q.lastSeen = now
+	return true
+}
+func (r *registry) releaseIP(ip string, now time.Time) {
+	r.quotaMu.Lock()
+	defer r.quotaMu.Unlock()
+	if q := r.quotas[ip]; q != nil {
+		if q.active > 0 {
+			q.active--
+		}
+		q.lastSeen = now
+	}
+}
+func (r *registry) allowCreate(ip string, now time.Time) bool {
+	r.quotaMu.Lock()
+	defer r.quotaMu.Unlock()
+	q := r.quotas[ip]
+	if q == nil {
+		return false
+	}
+	if elapsed := now.Sub(q.updated); elapsed > 0 {
+		q.tokens += float64(elapsed) / float64(createRefillInterval)
+		if q.tokens > createBurst {
+			q.tokens = createBurst
+		}
+		q.updated = now
+	}
+	q.lastSeen = now
+	if q.tokens < 1 {
+		return false
+	}
+	q.tokens--
+	return true
 }
 func randomID() (string, error) {
 	b := make([]byte, 16)
@@ -108,11 +203,15 @@ func validName(s string) bool {
 	return true
 }
 func (r *registry) create(c *client, group, name string) (string, error) {
-	if group != "" && (!validID(group) || !validName(name)) {
-		return "", errors.New("invalid group or name")
+	if group != "" && !validID(group) {
+		return "", errors.New("invalid group")
 	}
-	if group == "" && name != "" {
-		return "", errors.New("name requires group")
+	// Backward-compatible unnamed create requests become public rooms.
+	if name == "" && group == "" {
+		name = "Комната"
+	}
+	if !validName(name) {
+		return "", errors.New("invalid name")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -135,7 +234,7 @@ func (r *registry) create(c *client, group, name string) (string, error) {
 	return "", errors.New("id generation failed")
 }
 func (r *registry) list(group string) ([]roomSummary, error) {
-	if !validID(group) {
+	if group != "" && !validID(group) {
 		return nil, errors.New("invalid group")
 	}
 	r.mu.Lock()
@@ -228,6 +327,16 @@ func (r *registry) serve(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	ip, err := r.clientIP(req)
+	if err != nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if !r.acquireIP(ip, time.Now()) {
+		http.Error(w, "busy", http.StatusTooManyRequests)
+		return
+	}
+	defer func() { r.releaseIP(ip, time.Now()) }()
 	select {
 	case r.connections <- struct{}{}:
 	default:
@@ -283,6 +392,10 @@ func (r *registry) serve(w http.ResponseWriter, req *http.Request) {
 		_ = c.sendRoomList(rooms)
 		return
 	case "create":
+		if !r.allowCreate(ip, time.Now()) {
+			_ = c.send(message{Type: "unavailable"})
+			return
+		}
 		id, err = r.create(c, init.Group, init.Name)
 		if err != nil {
 			_ = c.send(message{Type: "unavailable"})
@@ -355,8 +468,10 @@ var rOrigin = "https://timaska20.github.io"
 
 func main() {
 	listen := flag.String("listen", "127.0.0.1:27100", "HTTP listen address, use TLS reverse proxy for deployment")
+	trustProxy := flag.Bool("trust-loopback-proxy", false, "trust X-Real-IP only from loopback TCP peers, when overwritten by the reverse proxy")
 	flag.Parse()
 	r := newRegistry(rOrigin)
+	r.trustLoopbackProxy = *trustProxy
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", r.serve)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {

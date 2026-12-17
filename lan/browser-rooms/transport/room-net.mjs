@@ -2,19 +2,20 @@
 // The peer's virtual IPv4 is assigned by the signaling/session layer, not
 // taken from an untrusted incoming datagram. Data channels must be binary.
 class RoomNet {
-  constructor(net, {maxPackets = 128} = {}) {
+  constructor(net, {maxPackets = 128, maxBufferedBytes = 256 * 1024} = {}) {
     this.net = net;
     this.maxPackets = maxPackets;
+    this.maxBufferedBytes = maxBufferedBytes;
     this.ports = new Map();
     this.queues = new Map();
     this.peers = new Map();
-    this.stats = {sent:0, received:0, delivered:0, noSocket:0, noPeer:0, noPort:0, dropped:0, polls:{}};
+    this.stats = {sent:0, received:0, delivered:0, noSocket:0, noPeer:0, noPort:0, dropped:0, backpressure:0, sendErrors:0, polls:{}};
     this.trace = [];
     this.ephemeral = 40000;
     this.original = {};
   }
   addPeer(ip, channel) {
-    if (!/^10\.253\.\d{1,3}\.\d{1,3}$/.test(ip) || ip.split('.').some(n => Number(n)>255)) throw new Error('invalid virtual address');
+    if (!/^10\.253\.\d{1,3}\.\d{1,3}$/.test(ip) || ip.split('.').some(n => Number(n)>255 || String(Number(n))!==n) || ['0','255'].includes(ip.split('.')[3])) throw new Error('invalid virtual address');
     if (this.peers.has(ip)) throw new Error('duplicate peer');
     this.peers.set(ip, channel);
     this.record('peer-add', {ip, state:channel.readyState});
@@ -32,7 +33,14 @@ class RoomNet {
   diagnostics() {
     return {stats:structuredClone(this.stats), ports:[...this.ports], peers:[...this.peers].map(([ip,ch])=>({ip,state:ch.readyState})), trace:[...this.trace]};
   }
-  removePeer(ip) { this.peers.delete(ip); this.record('peer-remove',{ip}); }
+  removePeer(ip, expectedChannel) {
+    if (expectedChannel && this.peers.get(ip) !== expectedChannel) return;
+    if (!this.peers.delete(ip)) return;
+    for (const [fd, queue] of this.queues) {
+      this.queues.set(fd, queue.filter(packet => packet.ip.join('.') !== ip));
+    }
+    this.record('peer-remove',{ip});
+  }
   receive(ip, data) {
     this.stats.received++;
     if (!this.peers.has(ip) || !(data instanceof ArrayBuffer) || data.byteLength < 5 || data.byteLength > 8196) { this.record('drop',{reason:'invalid-frame',ip}); return; }
@@ -54,10 +62,17 @@ class RoomNet {
     frame.set(data, 4);
     const address = ip.join('.');
     const targets = address === '255.255.255.255' ? [...this.peers.values()] : [this.peers.get(address)];
-    let count = 0;
-    for (const channel of targets) if (channel?.readyState === 'open') { channel.send(frame); count++; }
+    let count = 0, open = 0;
+    for (const channel of targets) {
+      if (channel?.readyState !== 'open') continue;
+      open++;
+      if ((channel.bufferedAmount || 0) + frame.byteLength > this.maxBufferedBytes) {
+        this.stats.backpressure++; continue;
+      }
+      try { channel.send(frame); count++; } catch { this.stats.sendErrors++; }
+    }
     this.stats.sent += count;
-    if (!count) this.stats.noPeer++;
+    if (!open) this.stats.noPeer++;
     this.record('send',{fd,src,dst,ip:address,size:data.length,targets:count});
   }
   install() {

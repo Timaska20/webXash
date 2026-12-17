@@ -1,4 +1,4 @@
-import {RoomSession} from '../transport/room-session.mjs';
+import {RoomSession} from './room-session.mjs';
 
 // Isolated integration only: it opens signaling but does not launch a game.
 export function createRoomsAdapter({signalURL, Net, Session = RoomSession, onSession = () => {}, onState = () => {}, timeoutMs = 15000}) {
@@ -11,10 +11,6 @@ export function createRoomsAdapter({signalURL, Net, Session = RoomSession, onSes
   if (typeof Net !== 'function') throw new Error('Xash Net constructor required');
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('Invalid timeout');
   let current = null, pending = false;
-  const groupCode = value => {
-    if (typeof value !== 'string' || !/^[0-9a-f]{32}$/i.test(value)) throw new Error('invalid group');
-    return value.toLowerCase();
-  };
   const deadline = async (operation, onTimeout = () => {}) => {
     let timer;
     try {
@@ -41,14 +37,13 @@ export function createRoomsAdapter({signalURL, Net, Session = RoomSession, onSes
     } finally { pending = false; }
   }
   return {
-    async list({group}) {
-      const rooms = await deadline(() => Session.list(url.href, groupCode(group)));
+    async list() {
+      const rooms = await deadline(() => Session.list(url.href));
       if (!Array.isArray(rooms)) throw new Error('invalid room list');
       return rooms.map(({room, name, players, maxPlayers}) => ({id: room, name, players, maxPlayers}));
     },
-    async create({group, player, name}) { return open('host', {group: groupCode(group), name}, player); },
-    async join({group, player, roomId}) {
-      groupCode(group); // The backend authorizes joining by opaque room token.
+    async create({player, name}) { return open('host', {name}, player); },
+    async join({player, roomId}) {
       if (typeof roomId !== 'string' || !/^[0-9a-f]{32}$/i.test(roomId)) throw new Error('invalid room');
       return open('guest', roomId.toLowerCase(), player);
     },
