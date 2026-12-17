@@ -24,7 +24,7 @@ export class Xash3DWebRTC extends Xash3D {
     await Promise.all([super.init(), this.connect()]);
   }
 
-  initConnection(stream: MediaStream) {
+  initConnection(stream?: MediaStream) {
     if (this.peer) return;
 
     this.peer = new RTCPeerConnection();
@@ -40,7 +40,7 @@ export class Xash3DWebRTC extends Xash3D {
       );
     };
     stream?.getTracks()?.forEach((t) => {
-      this.peer!.addTrack(t, stream);
+      this.peer!.addTrack(t, stream!);
     });
     let channelsCount = 0;
     this.peer.ondatachannel = (e) => {
@@ -89,7 +89,12 @@ export class Xash3DWebRTC extends Xash3D {
   }
 
   async connect() {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    let stream: MediaStream | undefined;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      console.warn('Microphone unavailable; continuing without voice.');
+    }
     return new Promise((resolve) => {
       this.resolve = resolve;
       const ip = `ws://${this.multiplayerIP}/websocket`;
