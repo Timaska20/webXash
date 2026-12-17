@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Предпросмотр комнат</title>
+  <link rel="stylesheet" href="rooms.css">
+</head>
+<body>
+  <p id="preview-note">Предпросмотр. Сервис комнат не подключён; игра не запущена.</p>
+  <main id="rooms"></main>
+  <script type="module">
+    import {mountRooms} from './rooms.mjs';
+    import {mountRoomsScreen} from './screen.mjs';
+    const root = document.querySelector('#rooms');
+    // The embedding application may set this object before loading the page.
+    // It supplies signalURL, Net and, optionally, Session/onSession/onState.
+    if (window.webxashRoomsConfig) {
+      mountRoomsScreen(root, window.webxashRoomsConfig);
+      document.querySelector('#preview-note').textContent = 'Пробный экран: вход в комнату ещё не запускает игру.';
+    } else {
+      const offline = async () => { throw new Error('signaling not configured'); };
+      mountRooms(root, {list: offline, create: offline, join: offline, leave: offline});
+    }
+  </script>
+</body>
+</html>

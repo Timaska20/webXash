@@ -1,0 +1,13 @@
+# Experimental in-browser Xash packet routing
+
+This is an isolated prototype, **not integrated with the game or deployed**. It wraps Xash's JavaScript `Net` implementation, remembers virtual UDP sockets by bound port, and passes framed packets over an already-open binary WebRTC channel. The session layer must assign unique peer addresses in 10.253.0.0/16 and supply channels; the address is never accepted from the remote peer. Host virtual address can be 10.253.0.1; each guest must receive a unique address.
+
+Frame = source port (2 bytes big endian), destination port (2 bytes big endian), payload. A single data channel is assumed per guest. Incoming packets are dispatched only to the socket bound to the destination port, and replies are sent only to the peer matching the virtual destination. Outgoing IPv4 broadcast is forwarded to all currently connected peers, allowing a possible virtual server browser; this is not actual LAN UDP discovery. `sendtoBatch` is supported. Queues are bounded.
+
+`node room-net.test.mjs` tests simulated channels and memory: socket isolation, roundtrip, source identity and peer removal. It does not establish WebRTC or run WASM. Real Xash behavior, socket binding and packet sizes, unbound/ephemeral UDP sockets, browser networking, page lifecycle, signaling, multiple players, UI, and security are unverified. No claim that rooms work can be made until real browser-host and guest playtests pass.
+
+## Current end-to-end status
+
+A local test with two Chromium contexts completed signaling and opened the peer data channels after diagnostic fake microphone access; the host listen server started, but the guest repeatedly attempted to connect and gameplay was not established. Another test used two separate 1100 MiB/no-swap containers, no microphone and a reduced game-resource ZIP: signaling and the channels opened without fake-media; the host browser crashed at its cgroup memory limit before starting the map, and the guest was stopped. No current test proves that two WASM game engines can communicate.
+
+`room-session.mjs` exposes `new RoomSession({signalURL, Net, onState})`, `open('host',{group,name})`, `open('guest',roomId)`, `RoomSession.list(signalURL,group)`, `attachXash(xash)` **before** `xash.init()`, and `close()`. The test copy is in `site/webXash`; it is not production code. `adapter.diagnostics()` supplies bounded metadata-only socket/packet/peer trace and counters for a future test; packet bodies are never logged. `e2e-split.py` and `run-split-diagnostic.sh` are the capped-container diagnostic runner. Verify RAM, network permissions, local signaling binary, resource fixture, and review the runner before use.

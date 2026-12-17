@@ -1,0 +1,32 @@
+[Unit]
+Description=WebXash rooms signaling (experimental)
+After=network.target
+
+[Service]
+Type=simple
+User=webxash-rooms
+Group=webxash-rooms
+WorkingDirectory=/opt/webxash-rooms
+ExecStart=/opt/webxash-rooms/rooms-server -listen 127.0.0.1:27100
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
+LimitNOFILE=1024
+MemoryMax=256M
+CPUQuota=100%
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target
