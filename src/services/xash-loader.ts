@@ -33,6 +33,26 @@ import CSServerURL from 'cs16-client/dlls/cs_emscripten_wasm32.wasm?url';
 
 const XASH_BASE_DIR = '/rodir/';
 
+// Native client binaries in Android/desktop distributions cannot run in WASM.
+// Their presence also triggers Xash's missing-library warning even when the
+// browser client module has been supplied separately.
+export function isForeignClientBinary(path: string): boolean {
+  return /(?:^|\/)cl_dlls\/client\.(?:dll|so|dylib)$/i.test(path);
+}
+
+// Some distributions wrap both game directories in a single xash/ folder.
+export function gameArchivePrefix(paths: string[]): string {
+  const prefixes = new Map<string, number>();
+  for (const path of paths) {
+    const match = /^((?:[^/]+\/)*)(valve|cstrike)\//i.exec(path);
+    if (!match) continue;
+    const bit = match[2].toLowerCase() === 'valve' ? 1 : 2;
+    prefixes.set(match[1], (prefixes.get(match[1]) || 0) | bit);
+  }
+  const candidates = [...prefixes].filter(([, mask]) => mask === 3);
+  return candidates.length === 1 ? candidates[0][0] : '';
+}
+
 const DYNAMIC_LIBRARIES = [
   'filesystem_stdio.wasm',
   'libref_webgl2.wasm',
@@ -201,7 +221,7 @@ class XashLoader {
             case 'filesystem_stdio.wasm':
               return filesystemURL;
             case 'cl_dlls/menu_emscripten_wasm32.wasm':
-              return menuURL;
+              return options.selectedGame.name === GAME_SETTINGS.CS.name ? CSMenuURL : menuURL;
             case 'dlls/hl_emscripten_wasm32.wasm':
               return HLServerURL;
             // bshift fix
@@ -211,7 +231,7 @@ class XashLoader {
             case 'dlls/opfor_emscripten_wasm32.wasm':
               return HLServerURL;
             case 'cl_dlls/client_emscripten_wasm32.wasm':
-              return HLClientURL;
+              return options.selectedGame.name === GAME_SETTINGS.CS.name ? CSClientURL : HLClientURL;
             // cs
             case 'dlls/cs_emscripten_wasm32.wasm':
               return CSServerURL;
@@ -278,6 +298,11 @@ class XashLoader {
     let current = 0;
     for (const entry of filesArray) {
       const relativePath = entry.path.substring(pathPrefixToRemove.length);
+      if (isForeignClientBinary(relativePath)) {
+        current++;
+        onProgress?.({ current, total: filesArray.length });
+        continue;
+      }
       if (!relativePath) {
         current++;
         onProgress?.({ current, total: filesArray.length });
@@ -298,12 +323,16 @@ class XashLoader {
   public async processZip(zipBuffer: ArrayBuffer, xash: Xash3D): Promise<void> {
     const zipData = new Uint8Array(zipBuffer);
     const files = unzipSync(zipData);
+    const prefix = gameArchivePrefix(Object.keys(files));
 
     xash.em.FS.mkdirTree(XASH_BASE_DIR);
 
     for (const [filename, content] of Object.entries(files)) {
-      const path = XASH_BASE_DIR + filename;
-      if (filename.endsWith('/')) {
+      if (prefix && !filename.startsWith(prefix)) continue;
+      const relativePath = filename.substring(prefix.length);
+      if (!relativePath || isForeignClientBinary(relativePath)) continue;
+      const path = XASH_BASE_DIR + relativePath;
+      if (relativePath.endsWith('/')) {
         xash.em.FS.mkdirTree(path);
       } else {
         const dir = path.substring(0, path.lastIndexOf('/'));
