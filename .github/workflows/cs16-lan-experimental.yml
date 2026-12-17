@@ -61,6 +61,10 @@ jobs:
           python waf build -j2
           stage="$(cygpath -u "$RUNNER_TEMP")/xash-dedicated"
           python waf install --destdir="$stage"
+          # The MinGW libraries are runtime dependencies of filesystem_stdio.dll.
+          for dll in libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll libz-1.dll; do
+            cp "/mingw64/bin/$dll" "$stage/"
+          done
           find "$stage" -type f -printf '%P\n'
       - uses: actions/upload-artifact@v4
         with:
