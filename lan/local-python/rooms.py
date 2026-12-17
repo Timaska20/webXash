@@ -9,6 +9,7 @@ import json
 import secrets
 import socket
 import struct
+import sys
 import time
 import unicodedata
 
@@ -24,6 +25,26 @@ FRAME_TIMEOUT = 10
 LIFETIME = 4 * 3600
 GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 NETWORKS = tuple(ipaddress.ip_network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
+
+
+def safe_print(*values, **kwargs):
+    # Preserve addresses and URLs when a Windows console uses a legacy code page.
+    stream = kwargs.get('file') or sys.stdout
+    encoding = getattr(stream, 'encoding', None) or 'utf-8'
+    values = tuple(str(value).encode(encoding, errors='backslashreplace').decode(encoding)
+                   for value in values)
+    print(*values, **kwargs)
+
+
+def configure_console():
+    # argparse also writes Russian error messages directly to stderr.
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if reconfigure:
+            try:
+                reconfigure(errors='backslashreplace')
+            except (OSError, ValueError):
+                pass
 
 
 def private_ipv4(s):
@@ -313,9 +334,9 @@ async def run(host, port):
     except BaseException:
         sock.close()
         raise
-    print(f'Список комнат запущен: ws://{host}:{port}/ws', flush=True)
-    print(f'Ссылка для друзей: https://timaska20.github.io/webXash/#lan={host}:{port}', flush=True)
-    print('Оставьте это окно открытым. Для остановки нажмите Ctrl+C.', flush=True)
+    safe_print(f'Список комнат запущен: ws://{host}:{port}/ws', flush=True)
+    safe_print(f'Ссылка для друзей: https://timaska20.github.io/webXash/#lan={host}:{port}', flush=True)
+    safe_print('Оставьте это окно открытым. Для остановки нажмите Ctrl+C.', flush=True)
     async with server:
         await server.serve_forever()
 
@@ -341,19 +362,21 @@ def choose_ip():
     if not candidates:
         raise ValueError('Не найден IPv4. Запустите с --ip <адрес> и проверьте ipconfig.')
     if len(candidates) == 1:
-        print('Найден локальный адрес:', candidates[0], flush=True)
+        safe_print('Найден локальный адрес:', candidates[0], flush=True)
         return candidates[0]
-    print('Выберите IPv4-адрес той сети, в которой находятся игроки:')
+    safe_print('Выберите IPv4-адрес той сети, в которой находятся игроки:')
     for i, ip in enumerate(candidates, 1):
-        print(f'{i}. {ip}')
+        safe_print(f'{i}. {ip}')
     while True:
-        selection = input('Номер: ').strip()
+        safe_print('Номер: ', end='', flush=True)
+        selection = input().strip()
         if selection.isdigit() and 1 <= int(selection) <= len(candidates):
             return candidates[int(selection) - 1]
-        print('Введите номер из списка.')
+        safe_print('Введите номер из списка.')
 
 
 def main():
+    configure_console()
     parser = argparse.ArgumentParser(description='Сервис комнат WebXash для локальной сети')
     parser.add_argument('--ip', type=private_ipv4, help='IPv4-адрес этого компьютера в локальной сети')
     parser.add_argument('--port', type=int, default=27100, help='порт (по умолчанию 27100)')
@@ -364,7 +387,7 @@ def main():
         host = args.ip or choose_ip()
         asyncio.run(run(host, args.port))
     except KeyboardInterrupt:
-        print('\nСервер остановлен.')
+        safe_print('\nСервер остановлен.')
     except (OSError, ValueError, EOFError) as e:
         parser.exit(1, f'Не удалось запустить сервер: {e}\nПроверьте IP этого ПК и доступность порта.\n')
 

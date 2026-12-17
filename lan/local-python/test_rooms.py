@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import io
 import os
 import socket
 import struct
@@ -163,6 +164,34 @@ class RunTest(unittest.IsolatedAsyncioTestCase):
                     await task
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as check:
             check.bind(address)
+
+
+class LegacyConsoleTest(unittest.IsolatedAsyncioTestCase):
+    async def test_run_prints_url_on_cp1252_stdout(self):
+        actual_start_server = asyncio.start_server
+        started = asyncio.Event()
+        async def capture_server(*args, **kwargs):
+            server = await actual_start_server(*args, **kwargs)
+            started.set()
+            return server
+        buffer = io.BytesIO()
+        console = io.TextIOWrapper(buffer, encoding='cp1252', errors='strict')
+        with patch('sys.stdout', console), patch('rooms.asyncio.start_server', capture_server):
+            task = asyncio.create_task(run('127.0.0.1', 0))
+            try:
+                await asyncio.wait_for(started.wait(), 3)
+                # run() prints after start_server returns.
+                await asyncio.sleep(0)
+                self.assertFalse(task.done())
+            finally:
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            console.flush()
+            output = buffer.getvalue().decode('cp1252')
+            self.assertIn('ws://127.0.0.1:0/ws', output)
+            self.assertIn('https://timaska20.github.io/webXash/#lan=127.0.0.1:0', output)
+        console.close()
 
 
 class AddressTest(unittest.TestCase):
