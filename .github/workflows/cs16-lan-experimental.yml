@@ -1,0 +1,66 @@
+name: Experimental CS16 Windows LAN components
+on:
+  push:
+    branches:
+      - experiment/cs16-lan-windows
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: lan/bridge/go.sum
+      - name: Test on loopback and build Windows bridge
+        working-directory: lan/bridge
+        run: |
+          go test -v -timeout 60s ./...
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o bridge-windows-amd64.exe .
+          sha256sum bridge-windows-amd64.exe > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-webrtc-bridge-windows-amd64
+          path: |
+            lan/bridge/bridge-windows-amd64.exe
+            lan/bridge/SHA256SUMS.txt
+            lan/bridge/README.md
+            lan/bridge/UPSTREAM-LICENSE.txt
+          retention-days: 7
+  native-server:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            git
+            make
+            python
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-zlib
+            mingw-w64-x86_64-pkgconf
+      - name: Build pinned FWGS dedicated server
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          git clone --no-checkout https://github.com/FWGS/xash3d-fwgs.git engine
+          git -C engine checkout --detach c5699f502863b7c62e0da3bff3d33c20615b6f4a
+          git -C engine submodule update --init --depth 1 3rdparty/library_suffix 3rdparty/libbacktrace/libbacktrace
+          cd engine
+          python waf configure -d -8 -T release --disable-mbedtls --disable-werror
+          python waf build -j2
+          python waf install --destdir="$RUNNER_TEMP/xash-dedicated"
+          find "$RUNNER_TEMP/xash-dedicated" -type f -printf '%P\n'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-xash-server-windows-amd64
+          path: ${{ runner.temp }}/xash-dedicated/
+          if-no-files-found: error
+          retention-days: 7
