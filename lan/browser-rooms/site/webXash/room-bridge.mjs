@@ -1,4 +1,5 @@
-import {createRoomsAdapter} from './session-adapter.mjs';
+import {createRoomsAdapter, localSignalURL} from './session-adapter.mjs';
+export {localSignalURL};
 
 export function createRoomBridge({signalURL, Net, Session, target = globalThis, timeoutMs = 30000}) {
   let peerOpen = false, peerFailure = null, waiting = null;

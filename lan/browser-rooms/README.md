@@ -1,12 +1,11 @@
-# Experimental browser rooms
+# Экспериментальные комнаты WebXash в локальной сети
 
-This branch contains a work-in-progress for hosting a Counter-Strike room inside a WebXash browser tab. It is not integrated into the published page, is not deployed, and has not been validated as a complete match between two browser engines. It does not discover ordinary native UDP LAN servers.
+Один участник запускает Python-сервер из `lan/local-python` на Windows-ПК в общей сети. Сервер хранит список комнат и помогает браузерам установить WebRTC-соединение; игровые пакеты идут напрямую между браузерами, серверу не нужны игровые ресурсы. Другие участники используют только браузер. VPS для этого варианта не нужен.
 
-- `signal/`: room registry and WebRTC signaling. It never needs game assets and does not forward gameplay packets.
-- `transport/`: virtual-address and socket routing over WebRTC data channels.
-- `site/`: experimental public-room screen and a reproducible staging script; opening the configured page requests the public room list.
-- `deploy/`: generic configuration examples; these do not install or start anything.
+Ведущий открывает ссылку из окна сервера, создаёт комнату и запускает карту в своём браузере. Остальные переходят по той же ссылке, выбирают комнату и подключаются. Каждый использует собственные подготовленные файлы игры; в репозитории они отсутствуют. Это комнаты WebXash, а не поиск обычных UDP LAN-серверов игры.
 
-Validated independently: signaling Go tests, UI and socket-routing tests, a browser WebRTC data-channel exchange, one real WASM host answering an OOB game query, and one real WASM guest connecting through this transport to a native test server. These checks do not establish a match between two WASM engines, actual gameplay, or reliable reconnects.
+- `site/` — интерфейс, сборка и проверки для GitHub Pages.
+- `transport/` — экспериментальная доставка игровых пакетов через WebRTC.
+- `signal/` и `deploy/` — предыдущий эксперимент; для локального Python-сервера не используются.
 
-Original game files and proprietary assets are not included.
+Открытую страницу HTTPS и подключение к локальному серверу проверяли в изолированных браузерах с заранее выданным разрешением local-network. Реальный полноценный матч двух браузеров на Windows-ПК и прохождение системного запроса разрешения ещё требуют проверки. Связь в доверенной локальной сети не шифруется, а список комнат видят пользователи, имеющие доступ к серверу.

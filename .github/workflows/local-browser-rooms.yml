@@ -22,3 +22,26 @@ jobs:
       - name: Test local room signaling
         working-directory: lan/local-python
         run: python -m unittest -v
+  browser-room-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 9115fe42b3c1f1b162a9ae632ae1b9835912e001
+          path: pages-fixture
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Build and test local rooms
+        shell: bash
+        run: |
+          cp -a pages-fixture stage-fixture
+          python3 lan/browser-rooms/site/prepare-bundle.py --source pages-fixture --dest stage-fixture
+          ROOMS_SITE_ROOT=stage-fixture node lan/browser-rooms/site/test.mjs
+          node lan/browser-rooms/site/ui-test.mjs
+          node lan/browser-rooms/site/lan-address-test.mjs
+          node lan/browser-rooms/transport/room-net.test.mjs
+          node lan/browser-rooms/transport/room-net-edge.test.mjs
+          node lan/browser-rooms/transport/room-session.test.mjs

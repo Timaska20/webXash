@@ -3,9 +3,7 @@
 from pathlib import Path
 import argparse
 import hashlib
-import json
 import re
-from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 AUTHORING = HERE / 'webXash'
@@ -23,24 +21,11 @@ def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--source',type=Path,required=True,help='Local checkout of Pages 9115fe4')
     ap.add_argument('--dest',type=Path,help='Optional existing clean Pages copy; must not be the source checkout')
-    ap.add_argument('--signal-url',help='Optional WSS signaling endpoint; no credentials, query or fragment')
     args=ap.parse_args()
     source=args.source.resolve(strict=True)
     dest=(args.dest if args.dest is not None else AUTHORING).resolve(strict=True)
     if dest == source or source in dest.parents or dest in source.parents:
         raise ValueError('Destination must be separate from source checkout')
-    config=''
-    if args.signal_url is not None:
-        parsed=urlsplit(args.signal_url)
-        if (parsed.scheme != 'wss' or not parsed.hostname or parsed.username is not None or
-            parsed.password is not None or parsed.query or parsed.fragment or
-            any(ord(c) <= 32 or ord(c) == 127 for c in args.signal_url) or
-            '?' in args.signal_url or '#' in args.signal_url or '\\' in args.signal_url or '%' in parsed.netloc):
-            raise ValueError('signal URL must be WSS without credentials, whitespace, query or fragment')
-        _ = parsed.port  # Reject malformed/out-of-range ports before writing output.
-        # JSON encoding plus HTML escaping prevents a URL from closing the script tag.
-        encoded=json.dumps(args.signal_url,ensure_ascii=True).replace('<','\\u003c').replace('>','\\u003e').replace('&','\\u0026')
-        config=f'<script>window.WEBXASH_ROOMS_SIGNAL_URL={encoded};</script>\n'
     raw=(source/'assets'/BASE).read_bytes()
     if digest(raw)!=EXPECTED: raise ValueError('Source bundle SHA-256 does not match Pages 9115fe4')
     if args.dest is not None:
@@ -70,7 +55,7 @@ def main():
     css=(AUTHORING/'rooms.css').read_bytes();css_name=named('rooms','.css',css);outputs[css_name]=css
     html=(source/'index.html').read_text(encoding='utf-8')
     html=replaced(html,BASE,bundle_name)
-    html=replaced(html,'</head>',config+f'<script type="module" src="/webXash/{boot}"></script>\n<link rel="stylesheet" href="/webXash/{css_name}">\n</head>')
+    html=replaced(html,'</head>',f'<script type="module" src="/webXash/{boot}"></script>\n<link rel="stylesheet" href="/webXash/{css_name}">\n</head>')
     html=replaced(html,'<div id="app"></div>','<div id="room-interface"></div>\n    <div id="app"></div>')
     outputs['index.html']=html.encode()
     for name,data in outputs.items():

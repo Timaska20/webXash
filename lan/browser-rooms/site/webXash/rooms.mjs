@@ -21,7 +21,7 @@ export function mountRooms(root, adapter) {
   const status = element('p', 'Загрузка списка комнат…');
   status.setAttribute('role','status'); status.setAttribute('aria-live','polite');
   const list = element('ul', undefined, 'webxash-rooms-list');
-  section.append(element('h2','Игра с друзьями'), element('p','Комнаты видны всем посетителям сайта.'), playerLabel, roomLabel, controls, status, list);
+  section.append(element('h2','Игра с друзьями'), element('p','Комнаты доступны участникам, подключённым к этому серверу в локальной сети.'), playerLabel, roomLabel, controls, status, list);
   root.append(section);
   let busy=false, joined=false, destroyed=false, lost=false, operation=0, roomButtons=[];
   function applyState() {
@@ -44,7 +44,7 @@ export function mountRooms(root, adapter) {
     if(busy||destroyed||lost) return;
     const seq=++operation; busy=true; status.textContent=label; applyState();
     try { await action(()=>!destroyed&&!lost&&operation===seq); }
-    catch(error) { if(!destroyed&&operation===seq) status.textContent=error?.isValidation?error.message:(label==='Ищем комнаты…'?'Список комнат временно недоступен. Обычную игру можно запустить.':'Не удалось выполнить действие. Проверьте соединение и попробуйте снова.'); }
+    catch(error) { if(!destroyed&&operation===seq) status.textContent=error?.isValidation?error.message:(label==='Ищем комнаты…'?'Не удалось подключиться к серверу комнат. Проверьте адрес, доступ к локальной сети в браузере и брандмауэр. Чтобы изменить адрес, обновите страницу. Обычную игру можно запустить.':'Не удалось выполнить действие. Проверьте соединение и попробуйте снова.'); }
     finally { if(!destroyed&&operation===seq) {busy=false;applyState();} }
   }
   function renderRooms(rooms) {

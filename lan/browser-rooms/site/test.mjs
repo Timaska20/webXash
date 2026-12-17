@@ -15,10 +15,10 @@ class FakeSession {
   async open(role,payload){this.role=role;events.push(['open',role,payload]);}
   close(){events.push(['close']);}
 }
-const bridge = createRoomBridge({signalURL:'wss://example.test/ws',Net:class{},Session:FakeSession,target,timeoutMs:1000});
+const bridge = createRoomBridge({signalURL:'ws://192.168.1.10:27100/ws',Net:class{},Session:FakeSession,target,timeoutMs:1000});
 assert.equal(events.length,0,'must not signal before user action');
 assert.equal((await bridge.list())[0].id,room);
-assert.deepEqual(events[0],['list','wss://example.test/ws',undefined]);
+assert.deepEqual(events[0],['list','ws://192.168.1.10:27100/ws',undefined]);
 await assert.rejects(()=>bridge.create({name:'test',player:'bad name'}),/Имя игрока/);
 assert.equal(events.length,1);
 const host=await bridge.create({name:'test',player:'Host'});

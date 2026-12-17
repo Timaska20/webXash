@@ -18,7 +18,7 @@ const ui=mountRooms(root,{
 });
 const sec=root.children[0],labels=sec.children.filter(x=>x.tagName==='label'), [player,room]=labels.map(x=>x.children[0]);
 assert.equal(labels.length,2,'no company code fields');
-assert.match(sec.children[1].textContent,/всем посетителям/);
+assert.match(sec.children[1].textContent,/локальной сети/);
 const [refresh,create,leave]=sec.children.find(x=>x.className==='webxash-rooms-controls').children;
 await new Promise(resolve=>setTimeout(resolve,0));
 assert.deepEqual(calls,[['list']],'initial list request must not require a nickname');
@@ -37,6 +37,7 @@ ui.destroy();assert.equal(root.children.length,0);
 const offline=doc.createElement('div');mountRooms(offline,{async list(){throw new Error('unavailable')},async create(){},async join(){},async leave(){}});
 await new Promise(resolve=>setTimeout(resolve,0));
 assert.match(offline.children[0].children.find(x=>x.role==='status').textContent,/Обычную игру можно запустить/);
+assert.match(offline.children[0].children.find(x=>x.role==='status').textContent,/Чтобы изменить адрес, обновите страницу/);
 let resolveCreate;
 const raceRoot=doc.createElement('div');mountRooms(raceRoot,{async list(){return [];},async create(){return new Promise(resolve=>{resolveCreate=resolve;});},async join(){},async leave(){}});
 await new Promise(resolve=>setTimeout(resolve,0));
